@@ -1,0 +1,593 @@
+.
+
+```html
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Trial Moto X - Desafio de Equilíbrio</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+
+        body {
+            background: linear-gradient(145deg, #1a472a 0%, #0e2a1a 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Courier New', 'Franklin Gothic Medium', monospace;
+        }
+
+        .game-container {
+            background: #2b2b2b;
+            padding: 20px;
+            border-radius: 48px;
+            box-shadow: 0 20px 35px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.1);
+        }
+
+        canvas {
+            display: block;
+            margin: 0 auto;
+            border-radius: 24px;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.4);
+            cursor: pointer;
+        }
+
+        .info-panel {
+            margin-top: 18px;
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            background: #1e1e1ecc;
+            backdrop-filter: blur(4px);
+            padding: 10px 25px;
+            border-radius: 60px;
+            color: #f5e7a7;
+            text-shadow: 0 2px 0 #3a2a0a;
+            font-weight: bold;
+        }
+
+        .score-box, .angle-box {
+            background: #000000aa;
+            padding: 5px 18px;
+            border-radius: 32px;
+            font-size: 1.6rem;
+            letter-spacing: 2px;
+        }
+
+        .angle-box span {
+            color: #ffb347;
+        }
+
+        button {
+            background: #ff8800;
+            border: none;
+            font-size: 1.2rem;
+            font-weight: bold;
+            font-family: monospace;
+            padding: 6px 20px;
+            border-radius: 40px;
+            color: #2c1a00;
+            cursor: pointer;
+            transition: 0.1s linear;
+            box-shadow: 0 4px 0 #844200;
+        }
+
+        button:active {
+            transform: translateY(2px);
+            box-shadow: 0 1px 0 #844200;
+        }
+
+        .controls-tip {
+            font-size: 0.75rem;
+            background: #00000099;
+            padding: 6px 16px;
+            border-radius: 30px;
+            letter-spacing: 1px;
+        }
+
+        @media (max-width: 800px) {
+            .score-box, .angle-box { font-size: 1rem; padding: 3px 12px;}
+            .info-panel { padding: 6px 15px;}
+            button { font-size: 0.9rem; padding: 4px 14px;}
+        }
+    </style>
+</head>
+<body>
+<div>
+    <div class="game-container">
+        <canvas id="gameCanvas" width="1000" height="450"></canvas>
+        <div class="info-panel">
+            <div class="score-box">🏆 DISTÂNCIA: <span id="scoreValue">0</span> m</div>
+            <div class="angle-box">⚡ INCLINAÇÃO: <span id="angleValue">0</span>°</div>
+            <button id="resetBtn">🔄 REINICIAR</button>
+        </div>
+        <div class="controls-tip">◀  ▶  SETAS |  EQUILIBRE A MOTO PARA NÃO TOMBAR | PASSE OS MORROS</div>
+    </div>
+</div>
+
+<script>
+    (function(){
+        // ---------- CANVAS ----------
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // ---------- CONSTANTES FÍSICAS (estilo Trial) ----------
+        const GRAVITY = 0.45;
+        const GROUND_Y_BASE = 370;     // altura base do chão (y=0 no topo)
+        
+        // Dinâmica da moto (corpo rígido + roda)
+        let bike = {
+            x: 120,                // posição X do ponto de contato traseiro
+            y: 0,                  // calculado pelo terreno
+            vx: 0,                // velocidade horizontal
+            vy: 0,                // velocidade vertical
+            angle: 0,             // inclinação em radianos (0 = reto)
+            angVel: 0,            // velocidade angular
+            wheelBase: 36,        // distância entre eixos (pixels)
+            rearRadius: 12,       // raio roda traseira
+            frontRadius: 12       // raio roda dianteira
+        };
+        
+        // Controles
+        const keys = {
+            ArrowLeft: false,
+            ArrowRight: false
+        };
+        
+        let scoreDistance = 0;      // distância percorrida (em metros fictícios)
+        let gameOver = false;
+        let animationId = null;
+        
+        // ---------- GERADOR DE TERREO (estilo trial: rampas, lombas, degraus) ----------
+        // Vamos criar uma função que define altura do chão para cada X (com interpolação suave)
+        // e armazenar pontos de controle para visual / física.
+        
+        // Pontos de controle do terreno (x, y) - coordenadas mundo
+        const terrainPoints = [];
+        
+        function buildTerrain() {
+            terrainPoints.length = 0;
+            // terreno começa em x=0, altura inicial = GROUND_Y_BASE
+            terrainPoints.push({x: 0, y: GROUND_Y_BASE});
+            
+            // Gerar obstáculos / rampas com estilo trial
+            // Seções:
+            // 1) pequeno morro
+            terrainPoints.push({x: 180, y: GROUND_Y_BASE});
+            terrainPoints.push({x: 240, y: GROUND_Y_BASE - 32});
+            terrainPoints.push({x: 300, y: GROUND_Y_BASE - 38});
+            terrainPoints.push({x: 360, y: GROUND_Y_BASE - 20});
+            terrainPoints.push({x: 420, y: GROUND_Y_BASE});
+            
+            // 2) Subida + platô
+            terrainPoints.push({x: 520, y: GROUND_Y_BASE - 10});
+            terrainPoints.push({x: 580, y: GROUND_Y_BASE - 45});
+            terrainPoints.push({x: 640, y: GROUND_Y_BASE - 55});
+            terrainPoints.push({x: 700, y: GROUND_Y_BASE - 55});
+            terrainPoints.push({x: 760, y: GROUND_Y_BASE - 30});
+            terrainPoints.push({x: 820, y: GROUND_Y_BASE});
+            
+            // 3) degrau + rampa
+            terrainPoints.push({x: 900, y: GROUND_Y_BASE - 15});
+            terrainPoints.push({x: 960, y: GROUND_Y_BASE - 50});
+            terrainPoints.push({x: 1020, y: GROUND_Y_BASE - 72});
+            terrainPoints.push({x: 1100, y: GROUND_Y_BASE - 85});
+            terrainPoints.push({x: 1180, y: GROUND_Y_BASE - 60});
+            terrainPoints.push({x: 1260, y: GROUND_Y_BASE - 35});
+            terrainPoints.push({x: 1340, y: GROUND_Y_BASE});
+            
+            // 4) zona "trial" com dupla crista
+            terrainPoints.push({x: 1440, y: GROUND_Y_BASE - 22});
+            terrainPoints.push({x: 1520, y: GROUND_Y_BASE - 65});
+            terrainPoints.push({x: 1600, y: GROUND_Y_BASE - 45});
+            terrainPoints.push({x: 1680, y: GROUND_Y_BASE - 70});
+            terrainPoints.push({x: 1760, y: GROUND_Y_BASE - 40});
+            terrainPoints.push({x: 1840, y: GROUND_Y_BASE});
+            
+            // 5) trecho final longo inclinado
+            terrainPoints.push({x: 1980, y: GROUND_Y_BASE - 25});
+            terrainPoints.push({x: 2140, y: GROUND_Y_BASE - 60});
+            terrainPoints.push({x: 2300, y: GROUND_Y_BASE - 45});
+            terrainPoints.push({x: 2500, y: GROUND_Y_BASE});
+            
+            // suavizar e ordenar
+            terrainPoints.sort((a,b)=> a.x - b.x);
+        }
+        
+        // Obter altura exata do terreno em qualquer X por interpolação linear entre pontos
+        function getTerrainY(x) {
+            if(terrainPoints.length === 0) buildTerrain();
+            if(x <= terrainPoints[0].x) return terrainPoints[0].y;
+            if(x >= terrainPoints[terrainPoints.length-1].x) return terrainPoints[terrainPoints.length-1].y;
+            
+            for(let i=0; i<terrainPoints.length-1; i++) {
+                const p1 = terrainPoints[i];
+                const p2 = terrainPoints[i+1];
+                if(x >= p1.x && x <= p2.x) {
+                    const t = (x - p1.x) / (p2.x - p1.x);
+                    return p1.y + (p2.y - p1.y) * t;
+                }
+            }
+            return GROUND_Y_BASE;
+        }
+        
+        // Derivada da altura (inclinação do terreno) para cálculo de normal
+        function getTerrainSlope(x) {
+            const eps = 1e-3;
+            const y1 = getTerrainY(x - eps);
+            const y2 = getTerrainY(x + eps);
+            return (y2 - y1) / (2 * eps);    // dy/dx
+        }
+        
+        // Posição das duas rodas no mundo (traseira e dianteira)
+        function getWheelPositions() {
+            const angle = bike.angle;
+            const rearX = bike.x;
+            const rearY = getTerrainY(rearX) - bike.rearRadius;
+            const dirX = Math.cos(angle);
+            const dirY = Math.sin(angle);
+            const frontX = rearX + bike.wheelBase * dirX;
+            const frontY = rearY + bike.wheelBase * dirY;
+            // ajuste fino para altura exata do terreno na roda dianteira (suspensão simplificada)
+            const frontGroundY = getTerrainY(frontX) - bike.frontRadius;
+            return { rearX, rearY, frontX, frontY, frontGroundY };
+        }
+        
+        // atualizar física estilo "trial x" com restrição de rodas no chão + torque
+        function updatePhysics() {
+            if(gameOver) return;
+            
+            // Aceleração com base nas setas (torque nas rodas e inclinação)
+            let torque = 0;
+            let acc = 0;
+            const slope = getTerrainSlope(bike.x);
+            const angleRad = bike.angle;
+            
+            // controle: acelerar / freiar influencia velocidade horizontal mas também torque de inclinação!
+            if(keys.ArrowRight) {
+                acc = 0.38;
+                torque += 0.018;      // empurra moto para frente no eixo longitudinal (inclinação)
+            }
+            if(keys.ArrowLeft) {
+                acc = -0.32;
+                torque -= 0.016;
+            }
+            
+            // gravidade influencia velocidade angular (tombamento)
+            // componente do torque pelo desnível: simular instabilidade
+            const groundEffect = slope * 0.12;
+            bike.angVel += (torque * 1.4) + (Math.sin(angleRad) * -0.19) + groundEffect * 0.5;
+            
+            // amortecimento angular
+            bike.angVel *= 0.992;
+            bike.angle += bike.angVel;
+            
+            // limitar inclinação máxima (± 0.85 rad ≈ 49°) antes de cair
+            const maxTilt = 0.85;
+            if(bike.angle > maxTilt) { gameOver = true; }
+            if(bike.angle < -maxTilt) { gameOver = true; }
+            if(gameOver) return;
+            
+            // atualizar velocidade horizontal: aceleração combinada com inclinação da moto (tração)
+            let driveForce = acc;
+            // Se a moto estiver muito inclinada, perde aderência
+            if(Math.abs(bike.angle) > 0.65) driveForce *= 0.35;
+            bike.vx += driveForce;
+            // atrito do terreno e resistência
+            bike.vx *= 0.994;
+            
+            // limite velocidade máxima Trial (não muito alta)
+            const MAX_SPEED = 9.8;
+            if(bike.vx > MAX_SPEED) bike.vx = MAX_SPEED;
+            if(bike.vx < -3.5) bike.vx = -3.5;
+            
+            // movimento horizontal
+            let newX = bike.x + bike.vx;
+            // não permitir voltar além do início
+            if(newX < 20) {
+                newX = 20;
+                bike.vx = 0;
+            }
+            // limite avanço máximo (até fim do terreno construído - 60px)
+            const maxTerrainX = terrainPoints[terrainPoints.length-1].x - 30;
+            if(newX > maxTerrainX) {
+                newX = maxTerrainX;
+                if(bike.vx > 0) bike.vx = 0;
+                // vitória condicional se chegar perto do fim (opcional)
+                if(newX >= maxTerrainX - 5 && !gameOver) {
+                    gameOver = true;
+                    return;
+                }
+            }
+            bike.x = newX;
+            
+            // Posição vertical: mantém as rodas sempre grudadas no terreno (simulação de contato rígido)
+            // O chassis da moto sobe/desce conforme terreno sob a roda traseira
+            const groundRear = getTerrainY(bike.x);
+            const targetRearY = groundRear - bike.rearRadius;
+            // atualizar Y do centro de massa (chassis) é ajustado automaticamente pelo angulo e pos roda
+            // mas usamos posição virtual da roda traseira = bike.x, bike.y será usado pro desenho apenas
+            bike.y = targetRearY;
+            
+            // resolução extra: roda dianteira deve estar acima do terreno? Se penetrar, ajustar ângulo
+            const { frontX, frontY, frontGroundY } = getWheelPositions();
+            const wheelPenetration = frontGroundY - frontY;
+            if(wheelPenetration < 0 && Math.abs(wheelPenetration) > 1.2) {
+                // ajustar ângulo para evitar que a roda dianteira afunde muito (suspensão)
+                bike.angle += wheelPenetration * 0.008;
+                bike.angVel += wheelPenetration * 0.012;
+                // limitar mudança abrupta
+                if(bike.angle > maxTilt) bike.angle = maxTilt-0.02;
+                if(bike.angle < -maxTilt) bike.angle = -maxTilt+0.02;
+            }
+            
+            // atualizar distância percorrida (score)
+            if(bike.vx > 0) {
+                scoreDistance += bike.vx * 0.12;
+            }
+            
+            // pequeno ajuste para não gameOver automático por ângulo se estabilizar
+            if(Math.abs(bike.angle) < 0.25 && Math.abs(bike.angVel) < 0.02 && !gameOver){
+                // estabilidade devolve confiança
+            }
+        }
+        
+        // ---------- DESENHO DO JOGO (estilo Trial X retrô) ----------
+        function drawGround() {
+            // desenhar fundo e terreno
+            ctx.fillStyle = "#6b3e1c";
+            ctx.fillRect(0, GROUND_Y_BASE + 10, canvas.width, canvas.height - GROUND_Y_BASE + 20);
+            
+            // desenhar o perfil do terreno (linha + preenchimento)
+            ctx.beginPath();
+            let startX = Math.max(0, bike.x - 500);
+            let endX = Math.min(canvas.width + 200, bike.x + 700);
+            let step = 8;
+            let first = true;
+            for(let sx = startX; sx <= endX; sx += step){
+                let worldX = sx;
+                let yGround = getTerrainY(worldX);
+                let screenY = yGround;
+                if(first){
+                    ctx.moveTo(sx, screenY);
+                    first=false;
+                } else {
+                    ctx.lineTo(sx, screenY);
+                }
+            }
+            ctx.lineTo(endX, canvas.height+20);
+            ctx.lineTo(startX, canvas.height+20);
+            ctx.fillStyle = "#8b5a2b";
+            ctx.fill();
+            ctx.strokeStyle = "#d9a13b";
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+            
+            // textura de grama / cascalho
+            ctx.beginPath();
+            for(let sx = startX; sx <= endX; sx += 15){
+                let yGround = getTerrainY(sx);
+                ctx.moveTo(sx, yGround-2);
+                ctx.lineTo(sx+4, yGround-7);
+                ctx.lineTo(sx-4, yGround-7);
+                ctx.fillStyle = "#5c3b1a";
+                ctx.fill();
+            }
+        }
+        
+        function drawBike() {
+            const { rearX, rearY, frontX, frontY } = getWheelPositions();
+            const screenRearX = rearX;
+            const screenRearY = rearY;
+            const screenFrontX = frontX;
+            const screenFrontY = frontY;
+            
+            // Desenhar rodas (estilo moto trial)
+            ctx.shadowBlur = 0;
+            ctx.beginPath();
+            ctx.arc(screenRearX, screenRearY, bike.rearRadius, 0, Math.PI*2);
+            ctx.fillStyle = "#2e2e2e";
+            ctx.fill();
+            ctx.strokeStyle = "#aaaaaa";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(screenFrontX, screenFrontY, bike.frontRadius, 0, Math.PI*2);
+            ctx.fill();
+            ctx.stroke();
+            
+            // detalhe raios
+            ctx.beginPath();
+            for(let i=0;i<8;i++){
+                let ang = i*Math.PI*2/8;
+                let rx1 = screenRearX + Math.cos(ang)*bike.rearRadius*0.6;
+                let ry1 = screenRearY + Math.sin(ang)*bike.rearRadius*0.6;
+                let rx2 = screenRearX + Math.cos(ang+Math.PI)*bike.rearRadius*0.6;
+                let ry2 = screenRearY + Math.sin(ang+Math.PI)*bike.rearRadius*0.6;
+                ctx.moveTo(rx1,ry1);
+                ctx.lineTo(rx2,ry2);
+            }
+            ctx.strokeStyle = "#c0c0c0";
+            ctx.stroke();
+            
+            // Quadro da moto (linha entre eixos + garfo)
+            ctx.beginPath();
+            ctx.moveTo(screenRearX, screenRearY);
+            ctx.lineTo(screenFrontX, screenFrontY);
+            ctx.lineWidth = 5;
+            ctx.strokeStyle = "#e3622b";
+            ctx.stroke();
+            // guidão
+            const angleBike = bike.angle;
+            const handleX = screenFrontX + Math.cos(angleBike)*10;
+            const handleY = screenFrontY + Math.sin(angleBike)*10 - 8;
+            ctx.beginPath();
+            ctx.moveTo(screenFrontX, screenFrontY-5);
+            ctx.lineTo(handleX, handleY);
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = "#704214";
+            ctx.stroke();
+            // assento
+            ctx.fillStyle = "#3d2b1a";
+            ctx.fillRect(screenRearX-8, screenRearY-12, 17, 8);
+            
+            // piloto (capacete)
+            ctx.fillStyle = "#c9a87b";
+            ctx.beginPath();
+            ctx.arc(screenRearX+6, screenRearY-17, 7, 0, Math.PI*2);
+            ctx.fill();
+            ctx.fillStyle = "#2b2b2b";
+            ctx.beginPath();
+            ctx.ellipse(screenRearX+4, screenRearY-20, 4, 5, 0, 0, Math.PI*2);
+            ctx.fill();
+        }
+        
+        function drawParticles() {
+            if(bike.vx !== 0 && !gameOver){
+                ctx.fillStyle = "#b57c48";
+                ctx.beginPath();
+                let dustX = bike.x - 5;
+                let dustY = getTerrainY(bike.x)-2;
+                ctx.arc(dustX, dustY, 2+Math.random()*3, 0, Math.PI*2);
+                ctx.fill();
+            }
+        }
+        
+        function displayGameOver(){
+            if(gameOver){
+                ctx.font = "bold 34monospace";
+                ctx.fillStyle = "#ffd966";
+                ctx.shadowBlur = 8;
+                ctx.shadowColor = "black";
+                ctx.fillText("💥 TOMBOU! 💥", canvas.width/2-140, 80);
+                ctx.font = "20px monospace";
+                ctx.fillStyle = "white";
+                ctx.fillText("aperte [REINICIAR] para nova volta", canvas.width/2-180, 140);
+                ctx.shadowBlur=0;
+            }
+        }
+        
+        function drawScoreAndAngle(){
+            const angleDeg = (bike.angle * 57.3).toFixed(1);
+            document.getElementById('scoreValue').innerText = Math.floor(scoreDistance);
+            document.getElementById('angleValue').innerText = angleDeg;
+            if(Math.abs(bike.angle) > 0.65){
+                document.getElementById('angleValue').style.color = "#ff8866";
+            } else {
+                document.getElementById('angleValue').style.color = "#f5e7a7";
+            }
+        }
+        
+        function drawCamera(){
+            // canvas offset centralizado na moto (efeito câmera)
+            const offsetX = Math.max(120, Math.min(canvas.width - 300, bike.x - canvas.width/2 + 80));
+            ctx.save();
+            ctx.translate(-offsetX + 50, 0);
+            drawGround();
+            drawBike();
+            drawParticles();
+            ctx.restore();
+            
+            // elementos UI independente do offset
+            displayGameOver();
+            // marca de chegada
+            const endMarkerX = terrainPoints[terrainPoints.length-1].x - 25;
+            const worldEndX = endMarkerX;
+            const screenEndX = worldEndX - (bike.x - canvas.width/2 + 80);
+            if(screenEndX > 20 && screenEndX < canvas.width){
+                ctx.beginPath();
+                ctx.moveTo(screenEndX, 0);
+                ctx.lineTo(screenEndX, canvas.height);
+                ctx.lineWidth=6;
+                ctx.setLineDash([12, 16]);
+                ctx.strokeStyle = "#ffcc44";
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.fillStyle = "#ffaa33";
+                ctx.font="bold 18px monospace";
+                ctx.fillText("🏁 META", screenEndX-45, 45);
+            }
+        }
+        
+        // loop principal
+        function gameLoop() {
+            if(!gameOver){
+                updatePhysics();
+            }
+            drawScoreAndAngle();
+            drawCamera();
+            animationId = requestAnimationFrame(gameLoop);
+        }
+        
+        // eventos
+        function handleKeyDown(e) {
+            if(e.key === 'ArrowLeft') keys.ArrowLeft = true;
+            if(e.key === 'ArrowRight') keys.ArrowRight = true;
+            e.preventDefault();
+        }
+        
+        function handleKeyUp(e) {
+            if(e.key === 'ArrowLeft') keys.ArrowLeft = false;
+            if(e.key === 'ArrowRight') keys.ArrowRight = false;
+            e.preventDefault();
+        }
+        
+        function resetGame() {
+            gameOver = false;
+            bike = {
+                x: 120,
+                y: 0,
+                vx: 0,
+                vy: 0,
+                angle: 0,
+                angVel: 0,
+                wheelBase: 36,
+                rearRadius: 12,
+                frontRadius: 12
+            };
+            scoreDistance = 0;
+            keys.ArrowLeft = false;
+            keys.ArrowRight = false;
+            buildTerrain();    // recria terreno idêntico
+        }
+        
+        function init() {
+            buildTerrain();
+            resetGame();
+            window.addEventListener('keydown', handleKeyDown);
+            window.addEventListener('keyup', handleKeyUp);
+            document.getElementById('resetBtn').addEventListener('click', ()=>{
+                resetGame();
+            });
+            gameLoop();
+        }
+        
+        init();
+    })();
+</script>
+</body>
+</html>
+```
+
+🎮 Como jogar
+
+· Setas esquerda/direita — acelerar / travar e controlar a inclinação da moto.
+· O objetivo é avançar o máximo possível sem tombar (inclinação superior a ~49° para qualquer lado).
+· O terreno tem rampas, degraus e lombas típicas dos jogos Trial X — é preciso dosar a aceleração e o equilíbrio.
+· Quanto mais longe, maior a pontuação. Se cair, clique em REINICIAR.
+
+⚙️ Mecânicas principais
+
+· Física de duas rodas com detecção de inclinação do terreno.
+· Torque gerado pela aceleração influencia o ângulo da moto.
+· Perda de aderência em inclinações extremas.
+· Câmera que acompanha a moto e um ponto de chegada simbólico.
+
+Pode ajustar parâmetros como GRAVITY, torque e MAX_SPEED para deixar mais difícil ou mais arcade.
